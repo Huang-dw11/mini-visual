@@ -54,6 +54,3 @@ references/*
 .vscode/
 .DS_Store
 *.swp
-docs/ARCHITECTURE.md
-data/*.gitkeep
-docs/

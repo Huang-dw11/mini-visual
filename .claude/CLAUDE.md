@@ -16,9 +16,11 @@ Mininet SRv6 QoS 可视化平台（大创项目）。在 VM 内用 Mininet + IPM
 4. `docs/REFERENCES.md` — 参考项目、许可证、拉取策略
 5. `docs/ROADMAP.md` — 当前阶段和验收标准
 
-**当前阶段：P0 环境已验证，准备 P1**。`netlab/scripts/verify_p1.py` 是
-环境/垂直切片的 lab 自检，不是平台应用；仓库里还没有 FastAPI 服务或前端页面。
-不要假设 `backend/pyproject.toml`、`frontend/package.json` 已存在。
+**当前阶段：P1 垂直切片已完成并验证（2026-11-26），准备 P2**。
+P1 已包含 `netlab/supervisor/`（root supervisor + 1 Hz 采集）、
+`backend/`（FastAPI + WS）、`frontend/`（Vue 3 + ECharts）；
+`backend/pyproject.toml`、`frontend/package.json` 已存在。
+`netlab/scripts/verify_p1.py` 仍是一次性 lab 自检，不是平台应用。
 
 ## 技术栈（已定）
 
@@ -93,10 +95,10 @@ references/              只读参考项目（gitignored）
 
 # 后端（终端 A）
 cd backend
-uv sync
-uv run uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
-uv run pytest
-uv run ruff check .
+uv sync --inexact
+.venv/bin/python -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+.venv/bin/python -m pytest
+.venv/bin/ruff check app tests ../netlab
 
 # 前端（终端 B）
 cd frontend
@@ -164,6 +166,6 @@ sudo backend/.venv/bin/python netlab/scripts/run_topology.py \
 - 先读文档，再改代码；改架构/数据模型先更新文档。
 - 小步提交、小步验证；每个阶段以“能演示的闭环”为验收。
 - 涉及 root/网络/清理的操作，先向用户确认。
-- 当前优先事项：P1 垂直切片（见 `docs/ROADMAP.md`）：
-  一个 4 路由器 + 2 主机的拓扑、一条 SRv6 policy、一个 HTB class、
-  一个遥测 agent、一个能动的 Web 拓扑。
+- 当前优先事项：P2（见 `docs/ROADMAP.md`）：
+  QoS class / SRv6 policy CRUD、拓扑 overlay（health/cost/path）、
+  链路表逐 class 指标、事件。P1 的 4 路由器 + 2 主机闭环已跑通。
