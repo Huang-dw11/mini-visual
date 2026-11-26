@@ -1,0 +1,59 @@
+# --- Python ---
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# --- Node / frontend ---
+node_modules/
+frontend/dist/
+frontend/.vite/
+*.tsbuildinfo
+
+# --- Environment / secrets ---
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.crt
+
+# --- Runtime data ---
+data/*
+!data/.gitkeep
+*.sqlite
+*.sqlite3
+*.db
+*.log
+*.pid
+*.sock
+*.pcap
+*.pcapng
+
+# --- Mininet / FRR runtime artifacts ---
+netlab/**/zebra.*
+netlab/**/isisd.*
+netlab/**/ospf*.conf.bak
+/tmp/pid_table_file.txt
+
+# --- Reference clones (read-only, not part of the app) ---
+references/*
+!references/README.md
+
+# --- Editors / OS ---
+.idea/
+.vscode/
+.DS_Store
+*.swp
+docs/ARCHITECTURE.md
+data/*.gitkeep
+docs/
