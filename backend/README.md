@@ -33,24 +33,31 @@ uv pip install -e ../references/mininet
 uv pip install --no-deps ../references/ipmininet
 uv pip install "mako>=1.1,<1.5" setuptools
 
-uv run uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
-uv run pytest
-uv run ruff check .
+uv sync --inexact
+.venv/bin/python -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+.venv/bin/python -m pytest
+.venv/bin/ruff check app tests ../netlab
 ```
 
 > 本机 `backend/.venv` 已用 Python 3.12.16 建好，Mininet/IPMininet 已装。
-> 依赖清单（`pyproject.toml`）在 P1 初始化时创建；当前仓库只有目录骨架。
+> P1 依赖清单在 `pyproject.toml`；用 `uv sync --inexact` 安装，
+> 避免删掉 venv 里已有的本地 `mininet`/`ipmininet`。
 > Python 版本固定 3.12，见根目录 `.python-version`。
 
 ## P1 端点
 
-- `GET /api/v1/health`
-- `GET /api/v1/topology`
-- `POST /api/v1/experiments`
+- `GET /api/v1/health`（supervisor 离线时返回 `status=degraded`）
+- `GET /api/v1/topology`（读取 `netlab/topologies/lab_basic.json`）
+- `GET/POST /api/v1/experiments`
+- `GET /api/v1/experiments/{id}`
 - `POST /api/v1/experiments/{id}/start`
 - `POST /api/v1/experiments/{id}/stop`
-- `GET /api/v1/telemetry/snapshot?experiment_id=`
+- `GET /api/v1/telemetry/snapshot?experiment_id=`（离线 503）
+- `GET /api/v1/events?experiment_id=`
 - `WS /ws/telemetry?experiment_id=`
+
+P1 的 supervisor IPC 见 [`../docs/ARCHITECTURE.md`](../docs/ARCHITECTURE.md#43-supervisor-ipcp1)；
+无 root 时用 `netlab/scripts/mock_supervisor.py` 产生合成快照。
 
 完整 API 与数据模型见 [`../docs/ARCHITECTURE.md`](../docs/ARCHITECTURE.md)。
 
