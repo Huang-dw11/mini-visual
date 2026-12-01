@@ -31,7 +31,7 @@ class ExperimentService:
     def _seed(self) -> None:
         experiment = Experiment(
             id="exp-lab-basic",
-            name="P1 lab — 4 routers + 2 hosts",
+            name=self.topology.info.name,
             topology_id=self.topology.info.id,
             created_ts=now_ms(),
         )
@@ -70,6 +70,9 @@ class ExperimentService:
             experiment.status = "starting"
             experiment.error = None
             try:
+                await self.supervisor.apply_config(
+                    self.topology.supervisor_config()
+                )
                 await self.supervisor.start(experiment.id)
             except SupervisorError as exc:
                 experiment.status = "error"
@@ -151,7 +154,9 @@ class ExperimentService:
             self.get(experiment_id)
         return list(self._events)
 
-    def _add_event(self, type_: str, severity: str, entity: str, message: str) -> None:
+    def add_event(
+        self, type_: str, severity: str, entity: str, message: str
+    ) -> None:
         self._append_event(
             Event(
                 id=f"bev-{uuid.uuid4().hex[:10]}",
@@ -162,6 +167,11 @@ class ExperimentService:
                 message=message,
             )
         )
+
+    def _add_event(
+        self, type_: str, severity: str, entity: str, message: str
+    ) -> None:
+        self.add_event(type_, severity, entity, message)
 
     def _append_event(self, event: Event) -> None:
         if event.id in self._event_ids:

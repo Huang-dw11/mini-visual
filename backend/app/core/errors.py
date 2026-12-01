@@ -23,6 +23,16 @@ class NotFoundError(ApiError):
         super().__init__(404, code, message)
 
 
+class ConflictError(ApiError):
+    def __init__(self, code: str, message: str):
+        super().__init__(409, code, message)
+
+
+class InvalidError(ApiError):
+    def __init__(self, code: str, message: str):
+        super().__init__(422, code, message)
+
+
 class UnavailableError(ApiError):
     def __init__(self, code: str, message: str):
         super().__init__(503, code, message)

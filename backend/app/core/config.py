@@ -14,6 +14,7 @@ class Settings:
     project_root: Path
     socket_path: Path
     topology_file: Path
+    state_file: Path
     frontend_dist: Path
     telemetry_hz: float
     supervisor_timeout: float
@@ -31,6 +32,11 @@ def load_settings() -> Settings:
             os.environ.get(
                 "MINIVISUAL_TOPOLOGY",
                 root / "netlab" / "topologies" / "lab_basic.json",
+            )
+        ),
+        state_file=Path(
+            os.environ.get(
+                "MINIVISUAL_STATE", root / "data" / "lab_state.json"
             )
         ),
         frontend_dist=Path(

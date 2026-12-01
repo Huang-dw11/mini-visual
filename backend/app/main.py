@@ -10,7 +10,7 @@ from fastapi.staticfiles import StaticFiles
 from app.api.v1.router import router as api_router
 from app.core.config import settings
 from app.core.errors import install_error_handlers
-from app.deps import experiment_service, telemetry_hub
+from app.deps import configuration_service, experiment_service, telemetry_hub
 from app.ws.telemetry import router as ws_router
 
 logging.basicConfig(
@@ -22,6 +22,8 @@ logging.basicConfig(
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     await experiment_service.sync_with_supervisor()
+    # Re-sync persisted CRUD state after a backend-only restart.
+    await configuration_service.apply_to_supervisor(silent=True)
     await telemetry_hub.start()
     try:
         yield

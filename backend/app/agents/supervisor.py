@@ -119,6 +119,22 @@ class SupervisorClient:
                 "SUPERVISOR_BAD_RESPONSE", f"invalid snapshot: {exc}"
             ) from exc
 
+    async def apply_config(
+        self, config: dict[str, Any], timeout: float = 30.0
+    ) -> dict[str, Any]:
+        """Push QoS classes + SRv6 policies to the supervisor."""
+        params = {
+            "revision": int(config.get("revision", 0)),
+            "qos_classes": config.get("qos_classes", []),
+            "srv6_policies": config.get("srv6_policies", []),
+        }
+        result = await self.request(
+            "apply", params, timeout=max(self.timeout, timeout)
+        )
+        if not isinstance(result, dict):
+            return {"revision": params["revision"]}
+        return result
+
     async def start(self, experiment_id: str) -> SupervisorStatus:
         result = await self.request(
             "start",

@@ -30,6 +30,7 @@ class Link(BaseModel):
     delay_ms: float = Field(default=0, ge=0)
     jitter_ms: float = Field(default=0, ge=0)
     loss_pct: float = Field(default=0, ge=0, le=100)
+    cost: int = Field(default=1, ge=1, le=65535)
 
 
 class Topology(BaseModel):
