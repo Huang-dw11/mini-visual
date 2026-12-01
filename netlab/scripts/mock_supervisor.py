@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import contextlib
+import copy
 import json
 import math
 import os
@@ -28,7 +29,15 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_SOCKET = PROJECT_ROOT / "data" / "supervisor.sock"
 DEFAULT_TOPOLOGY = PROJECT_ROOT / "netlab" / "topologies" / "lab_basic.json"
 
-COMMANDS = {"status", "topology", "snapshot", "start", "stop", "shutdown"}
+COMMANDS = {
+    "status",
+    "topology",
+    "snapshot",
+    "start",
+    "stop",
+    "apply",
+    "shutdown",
+}
 
 
 class MockState:
@@ -37,6 +46,13 @@ class MockState:
         self.experiment_id = experiment_id
         self.running = False
         self.started_at = 0.0
+        self.revision = 0
+        self.classes: list[dict[str, Any]] = copy.deepcopy(
+            metadata.get("qos_classes", [])
+        )
+        self.policies: list[dict[str, Any]] = copy.deepcopy(
+            metadata.get("srv6_policies", [])
+        )
         self.events: deque[dict[str, Any]] = deque(maxlen=50)
         self.event_seq = 0
         self.congestion_sent = False
@@ -55,7 +71,9 @@ class MockState:
             }
         )
 
-    def start(self) -> dict[str, Any]:
+    def start(self, experiment_id: str | None = None) -> dict[str, Any]:
+        if experiment_id:
+            self.experiment_id = experiment_id
         if not self.running:
             self.running = True
             self.started_at = time.time()
@@ -87,14 +105,36 @@ class MockState:
             "traffic": self.running,
         }
 
+    def apply(self, params: dict[str, Any]) -> dict[str, Any]:
+        classes = params.get("qos_classes")
+        policies = params.get("srv6_policies")
+        if not isinstance(classes, list) or not isinstance(policies, list):
+            raise ValueError("apply requires qos_classes and srv6_policies")
+        self.classes = copy.deepcopy(classes)
+        self.policies = copy.deepcopy(policies)
+        self.revision = int(params.get("revision") or 0)
+        self.emit(
+            "policy_changed", "info", "mock",
+            f"configuration applied (revision {self.revision})",
+        )
+        return {
+            "revision": self.revision,
+            "applied": True,
+            "running": self.running,
+            "changed": True,
+        }
+
     def topology(self) -> dict[str, Any]:
         return {
             "id": self.metadata["id"],
             "name": self.metadata["name"],
             "nodes": self.metadata["nodes"],
             "links": self.metadata["links"],
-            "qos_classes": self.metadata["qos_classes"],
-            "srv6_policies": self.metadata["srv6_policies"],
+            "qos_classes": self.classes,
+            "srv6_policies": self.policies,
+            "qos_attachment": self.metadata.get("qos_attachment"),
+            "traffic": self.metadata.get("traffic"),
+            "revision": self.revision,
         }
 
     def snapshot(self) -> dict[str, Any] | None:
@@ -103,13 +143,24 @@ class MockState:
         now = time.time()
         elapsed = now - self.started_at
         ts = int(now * 1000)
+
+        flows = (self.metadata.get("traffic") or {}).get("flows", [])
+        total_offered = sum(float(flow.get("mbps", 0)) for flow in flows)
         active = {"h1-r1", "r1-r2", "r2-r4", "r4-h2"}
 
         links = []
         for spec in self.metadata["links"]:
             link_id = spec["id"]
-            if link_id in active:
-                load = 8.0 + 0.8 * math.sin(elapsed / 3.0)
+            if link_id == "h1-r1":
+                load = min(
+                    spec["capacity_mbps"],
+                    total_offered + 0.6 * math.sin(elapsed / 3.0),
+                )
+            elif link_id in active:
+                load = min(
+                    spec["capacity_mbps"],
+                    total_offered * 0.4 + 0.3 * math.sin(elapsed / 3.0),
+                )
             else:
                 load = 0.15 + 0.05 * math.cos(elapsed / 5.0)
             capacity = spec["capacity_mbps"]
@@ -125,31 +176,39 @@ class MockState:
                 }
             )
 
-        qos = self.metadata["qos_classes"][0]
-        packets = int(elapsed * 700)
-        drops = int(max(0, elapsed - 8) * 3)
-        classes = [
-            {
-                "link_id": self.metadata["qos_attachment"]["link_id"],
-                "class_id": qos["id"],
-                "tx_mbps": round(max(0.0, 8.0 + 0.6 * math.sin(elapsed / 2.0)), 2),
-                "packets": packets,
-                "drops": drops,
-                "overlimits": drops // 2,
-                "backlog_bytes": int(1800 + 900 * math.sin(elapsed)),
-            }
-        ]
+        classes = []
+        for index, qos in enumerate(self.classes):
+            rate = float(qos["queue"].get("rate_mbps") or 0)
+            wobble = 0.35 * math.sin(elapsed / (2.0 + index) + index)
+            tx = round(max(0.0, min(rate, rate + wobble)), 2)
+            drops = int(max(0.0, elapsed - 6) * (index + 1) * 2)
+            classes.append(
+                {
+                    "link_id": self.metadata["qos_attachment"]["link_id"],
+                    "class_id": qos["id"],
+                    "tx_mbps": tx,
+                    "packets": int(elapsed * (500 + index * 120)),
+                    "drops": drops,
+                    "overlimits": drops // 2,
+                    "backlog_bytes": int(max(0, 900 * math.sin(elapsed + index)) + index * 1200),
+                }
+            )
 
         policies = []
-        for policy in self.metadata["srv6_policies"]:
+        for index, policy in enumerate(self.policies):
+            active_policy = bool(policy.get("active", True))
             policies.append(
                 {
                     "policy_id": policy["id"],
-                    "latency_ms": round(0.12 + 0.02 * math.sin(elapsed), 3),
-                    "jitter_ms": 0.01,
-                    "loss_pct": 0.0,
-                    "observed_segments": policy["segment_list"],
-                    "status": "ok",
+                    "latency_ms": round(0.12 + 0.02 * math.sin(elapsed + index), 3)
+                    if active_policy
+                    else None,
+                    "jitter_ms": 0.01 if active_policy else None,
+                    "loss_pct": 0.0 if active_policy else None,
+                    "observed_segments": policy["segment_list"]
+                    if active_policy
+                    else None,
+                    "status": "ok" if active_policy else "unknown",
                 }
             )
 
@@ -233,9 +292,20 @@ class MockServer:
         if cmd == "snapshot":
             return {"id": request_id, "ok": True, "result": state.snapshot()}
         if cmd == "start":
-            return {"id": request_id, "ok": True, "result": state.start()}
+            params = request.get("params") or {}
+            return {
+                "id": request_id,
+                "ok": True,
+                "result": state.start(params.get("experiment_id")),
+            }
         if cmd == "stop":
             return {"id": request_id, "ok": True, "result": state.stop()}
+        if cmd == "apply":
+            try:
+                result = state.apply(request.get("params") or {})
+            except (TypeError, ValueError) as exc:
+                return _err(request_id, "INVALID_CONFIG", str(exc))
+            return {"id": request_id, "ok": True, "result": result}
         asyncio.get_running_loop().call_later(0.2, self.stop_event.set)
         return {"id": request_id, "ok": True, "result": {"stopping": True}}
 

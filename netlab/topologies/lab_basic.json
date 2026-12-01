@@ -1,21 +1,21 @@
 {
   "id": "lab-basic",
-  "name": "P1 lab — 4 routers + 2 hosts",
+  "name": "P2 lab — 4 routers + 2 hosts",
   "nodes": [
     {"id": "h1", "kind": "host", "role": "ce", "sids": [], "x": 60, "y": 150},
     {"id": "r1", "kind": "router", "role": "pe", "sids": [], "x": 240, "y": 150},
     {"id": "r2", "kind": "router", "role": "p", "sids": ["fd00:2::100"], "x": 420, "y": 60},
-    {"id": "r3", "kind": "router", "role": "p", "sids": [], "x": 420, "y": 240},
+    {"id": "r3", "kind": "router", "role": "p", "sids": ["fd00:3::100"], "x": 420, "y": 240},
     {"id": "r4", "kind": "router", "role": "pe", "sids": ["fd00:4::100"], "x": 600, "y": 150},
     {"id": "h2", "kind": "host", "role": "ce", "sids": [], "x": 780, "y": 150}
   ],
   "links": [
-    {"id": "r4-h2", "src": "r4", "dst": "h2", "capacity_mbps": 100, "delay_ms": 0, "jitter_ms": 0, "loss_pct": 0},
-    {"id": "r2-r4", "src": "r2", "dst": "r4", "capacity_mbps": 100, "delay_ms": 0, "jitter_ms": 0, "loss_pct": 0},
-    {"id": "r1-r2", "src": "r1", "dst": "r2", "capacity_mbps": 100, "delay_ms": 0, "jitter_ms": 0, "loss_pct": 0},
-    {"id": "h1-r1", "src": "h1", "dst": "r1", "capacity_mbps": 10, "delay_ms": 0, "jitter_ms": 0, "loss_pct": 0},
-    {"id": "r1-r3", "src": "r1", "dst": "r3", "capacity_mbps": 100, "delay_ms": 0, "jitter_ms": 0, "loss_pct": 0},
-    {"id": "r3-r4", "src": "r3", "dst": "r4", "capacity_mbps": 100, "delay_ms": 0, "jitter_ms": 0, "loss_pct": 0}
+    {"id": "r4-h2", "src": "r4", "dst": "h2", "capacity_mbps": 100, "delay_ms": 0, "jitter_ms": 0, "loss_pct": 0, "cost": 10},
+    {"id": "r2-r4", "src": "r2", "dst": "r4", "capacity_mbps": 100, "delay_ms": 0, "jitter_ms": 0, "loss_pct": 0, "cost": 10},
+    {"id": "r1-r2", "src": "r1", "dst": "r2", "capacity_mbps": 100, "delay_ms": 0, "jitter_ms": 0, "loss_pct": 0, "cost": 10},
+    {"id": "h1-r1", "src": "h1", "dst": "r1", "capacity_mbps": 10, "delay_ms": 0, "jitter_ms": 0, "loss_pct": 0, "cost": 10},
+    {"id": "r1-r3", "src": "r1", "dst": "r3", "capacity_mbps": 100, "delay_ms": 0, "jitter_ms": 0, "loss_pct": 0, "cost": 20},
+    {"id": "r3-r4", "src": "r3", "dst": "r4", "capacity_mbps": 100, "delay_ms": 0, "jitter_ms": 0, "loss_pct": 0, "cost": 20}
   ],
   "qos_classes": [
     {
@@ -23,10 +23,30 @@
       "name": "Voice (EF)",
       "dscp": [46],
       "priority": 1,
-      "bandwidth_share": 0.5,
-      "queue": {"kind": "htb", "rate_mbps": 5, "ceil_mbps": 10, "priority": 1},
+      "bandwidth_share": 0.4,
+      "queue": {"kind": "htb", "rate_mbps": 4, "ceil_mbps": 10, "priority": 1},
       "color": "#3ecf8e",
       "tc_classid": "5:10"
+    },
+    {
+      "id": "streaming",
+      "name": "Streaming (AF41)",
+      "dscp": [34],
+      "priority": 2,
+      "bandwidth_share": 0.3,
+      "queue": {"kind": "htb", "rate_mbps": 3, "ceil_mbps": 10, "priority": 2},
+      "color": "#60a5fa",
+      "tc_classid": "5:20"
+    },
+    {
+      "id": "bulk",
+      "name": "Bulk (BE)",
+      "dscp": [0],
+      "priority": 3,
+      "bandwidth_share": 0.3,
+      "queue": {"kind": "htb", "rate_mbps": 3, "ceil_mbps": 10, "priority": 3},
+      "color": "#f59e0b",
+      "tc_classid": "5:30"
     }
   ],
   "srv6_policies": [
@@ -40,26 +60,38 @@
       "segment_list": ["fd00:2::100", "fd00:4::100"],
       "mode": "encap",
       "active": true
+    },
+    {
+      "id": "voice-backup",
+      "name": "Voice backup (r3 → r4)",
+      "src": "h1",
+      "dst": "h2",
+      "encap_node": "r1",
+      "class_id": "voice",
+      "segment_list": ["fd00:3::100", "fd00:4::100"],
+      "mode": "encap",
+      "active": false
     }
   ],
   "srv6": {
     "locators": {
       "r2": "fd00:2::/64",
+      "r3": "fd00:3::/64",
       "r4": "fd00:4::/64"
     },
     "behaviors": [
       {"node": "r2", "sid": "fd00:2::100", "behavior": "End.X", "target": "r4", "locator": "fd00:2::/64"},
+      {"node": "r3", "sid": "fd00:3::100", "behavior": "End.X", "target": "r4", "locator": "fd00:3::/64"},
       {"node": "r4", "sid": "fd00:4::100", "behavior": "End.DX6", "target": "h2", "locator": "fd00:4::/64"}
     ]
   },
   "traffic": {
     "kind": "iperf3-udp",
-    "src": "h1",
-    "dst": "h2",
-    "udp_port": 5004,
-    "mbps": 8,
-    "packet_len": 1000,
-    "class_id": "voice"
+    "flows": [
+      {"src": "h1", "dst": "h2", "udp_port": 5004, "mbps": 4, "packet_len": 1000, "class_id": "voice"},
+      {"src": "h1", "dst": "h2", "udp_port": 5005, "mbps": 8, "packet_len": 1200, "class_id": "streaming"},
+      {"src": "h1", "dst": "h2", "udp_port": 5006, "mbps": 12, "packet_len": 1200, "class_id": "bulk"}
+    ]
   },
   "qos_attachment": {
     "node": "h1",

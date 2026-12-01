@@ -20,7 +20,15 @@ from netlab.supervisor.lab import LabError, LabSession
 
 log = logging.getLogger("mini-visual.supervisor")
 
-COMMANDS = {"status", "topology", "snapshot", "start", "stop", "shutdown"}
+COMMANDS = {
+    "status",
+    "topology",
+    "snapshot",
+    "start",
+    "stop",
+    "apply",
+    "shutdown",
+}
 
 
 class SupervisorServer:
@@ -151,6 +159,8 @@ class SupervisorServer:
             )
         if cmd == "stop":
             return await self._stop_experiment()
+        if cmd == "apply":
+            return await self._apply_config(params)
         if cmd == "shutdown":
             await self.request_shutdown()
             return {"stopping": True}
@@ -177,6 +187,20 @@ class SupervisorServer:
             status = await asyncio.to_thread(self.session.stop)
             self._latest = None
             return status
+
+    async def _apply_config(self, params: dict[str, Any]) -> dict[str, Any]:
+        if "qos_classes" not in params or "srv6_policies" not in params:
+            raise LabError(
+                "BAD_REQUEST",
+                "apply requires qos_classes and srv6_policies",
+            )
+        async with self._lock:
+            return await asyncio.to_thread(
+                self.session.apply_config,
+                params.get("qos_classes", []),
+                params.get("srv6_policies", []),
+                int(params.get("revision") or 0),
+            )
 
     async def _collect_loop(self) -> None:
         while True:

@@ -1,4 +1,4 @@
-"""1 Hz telemetry collector for the P1 lab.
+"""1 Hz telemetry collector for the P1/P2 lab.
 
 Runs inside the root supervisor.  It reads interface counters from each
 namespace and ``tc`` class statistics from the shaped access link, then turns
@@ -25,6 +25,7 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
 
 CONGESTION_ON = 0.80
 CONGESTION_OFF = 0.50
+PING_INTERVAL_S = 2.0
 
 
 class Collector:
@@ -33,16 +34,14 @@ class Collector:
         self.link_rates = RateTracker()
         self.class_rates = RateTracker()
         self._reported_errors: set[str] = set()
-        self._ping: PingResult | None = None
-        self._ping_ts = 0
+        self._pings: dict[tuple[str, str], tuple[PingResult, float]] = {}
         self._snapshots = 0
 
     def reset(self) -> None:
         self.link_rates.reset()
         self.class_rates.reset()
         self._reported_errors.clear()
-        self._ping = None
-        self._ping_ts = 0
+        self._pings.clear()
         self._snapshots = 0
 
     # ------------------------------------------------------------------
@@ -194,77 +193,118 @@ class Collector:
 
     def _path_stats(self, ts: int) -> list[dict[str, Any]]:
         session = self.session
-        if session.net is None or not session.h2_ip:
+        if session.net is None:
             return []
 
         now = time.time()
-        if self._ping is None or now - self._ping_ts >= 2.0:
-            try:
-                out, _, rc = session.run(
-                    "h1",
-                    [
-                        "ping", "-6", "-c", "3", "-i", "0.2", "-W", "1",
-                        session.h2_ip,
-                    ],
-                )
-                self._ping = parse_ping(out, rc)
-                self._ping_ts = now
-            except Exception as exc:  # noqa: BLE001
-                self._error("ping", str(exc))
-                self._ping = None
-                self._ping_ts = now
-
         result: list[dict[str, Any]] = []
         for policy in session.metadata["srv6_policies"]:
             encap_node = policy.get("encap_node") or "r1"
+            active = bool(policy.get("active", True))
+            dst_ip = session.node_ips.get(policy["dst"])
+            if dst_ip is None:
+                result.append(
+                    {
+                        "policy_id": policy["id"],
+                        "latency_ms": None,
+                        "jitter_ms": None,
+                        "loss_pct": None,
+                        "observed_segments": None,
+                        "status": "down",
+                    }
+                )
+                continue
+
             try:
                 out, err, rc = session.run(
-                    encap_node, ["ip", "-6", "route", "get", session.h2_ip]
+                    encap_node, ["ip", "-6", "route", "get", dst_ip]
                 )
             except Exception as exc:  # noqa: BLE001
                 self._error(f"route:{policy['id']}", str(exc))
                 out, rc = "", 1
 
             observed = parse_route_segments(out) if rc == 0 else []
-            ping = self._ping if now - self._ping_ts < 10 else None
+            desired = [str(sid) for sid in policy.get("segment_list", [])]
+            ping = self._ping(now, str(policy.get("src", "h1")), dst_ip)
 
-            if not observed:
-                status = "down"
-            elif ping is None:
+            if not active:
                 status = "unknown"
-            elif ping.ok:
-                status = "ok"
+                latency = jitter = loss = None
             else:
-                status = "degraded"
+                latency = ping.latency_ms if ping else None
+                jitter = ping.jitter_ms if ping else None
+                loss = ping.loss_pct if ping else None
+                if not observed:
+                    status = "down"
+                elif observed != desired:
+                    status = "degraded"
+                elif ping is None:
+                    status = "unknown"
+                elif ping.ok:
+                    status = "ok"
+                else:
+                    status = "degraded"
 
-            self._path_transition(policy, status)
+            self._path_transition(policy, status, desired, observed, dst_ip)
             result.append(
                 {
                     "policy_id": policy["id"],
-                    "latency_ms": ping.latency_ms if ping else None,
-                    "jitter_ms": ping.jitter_ms if ping else None,
-                    "loss_pct": ping.loss_pct if ping else None,
+                    "latency_ms": latency,
+                    "jitter_ms": jitter,
+                    "loss_pct": loss,
                     "observed_segments": observed or None,
                     "status": status,
                 }
             )
         return result
 
-    def _path_transition(self, policy: dict[str, Any], status: str) -> None:
+    def _ping(
+        self, now: float, source: str, dst_ip: str
+    ) -> PingResult | None:
+        key = (source, dst_ip)
+        cached = self._pings.get(key)
+        if cached is not None and now - cached[1] < PING_INTERVAL_S:
+            return cached[0]
+        try:
+            out, _, rc = self.session.run(
+                source,
+                ["ping", "-6", "-c", "3", "-i", "0.2", "-W", "1", dst_ip],
+            )
+            result = parse_ping(out, rc)
+            self._pings[key] = (result, now)
+            return result
+        except Exception as exc:  # noqa: BLE001
+            self._error(f"ping:{source}:{dst_ip}", str(exc))
+            self._pings[key] = (PingResult(ok=False), now)
+            return None
+
+    def _path_transition(
+        self,
+        policy: dict[str, Any],
+        status: str,
+        desired: list[str],
+        observed: list[str],
+        dst_ip: str,
+    ) -> None:
         previous = self.session._path_status.get(policy["id"])
         self.session._path_status[policy["id"]] = status
-        if previous == status:
+        if previous == status or not policy.get("active", True):
             return
+        encap_node = policy.get("encap_node") or "r1"
         if status == "down":
             self.session.emit_event(
                 "link_down", "critical", policy["id"],
-                f"SRv6 policy {policy['id']} has no encap route at "
-                f"{policy.get('encap_node', 'r1')}",
+                f"SRv6 policy {policy['id']} has no encap route at {encap_node}",
             )
         elif status == "degraded":
+            detail = (
+                f"observed {observed} != desired {desired}"
+                if observed and observed != desired
+                else f"cannot reach {dst_ip}"
+            )
             self.session.emit_event(
                 "sla_violation", "warning", policy["id"],
-                f"SRv6 policy {policy['id']} cannot reach {self.session.h2_ip}",
+                f"SRv6 policy {policy['id']}: {detail}",
             )
         elif status == "ok" and previous in {"down", "degraded"}:
             self.session.emit_event(
