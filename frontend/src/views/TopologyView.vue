@@ -6,15 +6,21 @@ import LinkTable from '../components/LinkTable.vue'
 import PathInspector from '../components/PathInspector.vue'
 import TopologyCanvas from '../components/TopologyCanvas.vue'
 import { useTelemetryStore } from '../stores/telemetry'
+import type { OverlayMode } from '../types'
 
 const store = useTelemetryStore()
 const selectedPolicyId = ref<string | null>(null)
+const overlay = ref<OverlayMode>('path')
 
 const effectivePolicyId = computed(
-  () => selectedPolicyId.value ?? store.primaryPolicy?.id ?? null,
+  () => selectedPolicyId.value ?? store.activePolicy?.id ?? null,
 )
 
-const voice = computed(() => store.voiceClass)
+const overlays: Array<{ id: OverlayMode; label: string; hint: string }> = [
+  { id: 'health', label: 'Health', hint: '边颜色/线宽 = 利用率' },
+  { id: 'cost', label: 'Cost', hint: '边颜色/线宽 = 链路 cost' },
+  { id: 'path', label: 'Path', hint: '高亮选中 policy 的 SID 路径' },
+]
 </script>
 
 <template>
@@ -50,21 +56,35 @@ const voice = computed(() => store.voiceClass)
       <section class="panel topology-panel">
         <header class="panel__head">
           <h2>Lab topology</h2>
-          <span class="muted">4 routers · 2 hosts · 1 SRv6 policy</span>
+          <div class="overlay-switch">
+            <button
+              v-for="item in overlays"
+              :key="item.id"
+              type="button"
+              class="overlay-switch__btn"
+              :class="{ 'overlay-switch__btn--active': overlay === item.id }"
+              :title="item.hint"
+              @click="overlay = item.id"
+            >
+              {{ item.label }}
+            </button>
+          </div>
         </header>
         <TopologyCanvas
           :topology="store.topology"
           :snapshot="store.snapshot"
           :selected-policy-id="effectivePolicyId"
+          :overlay="overlay"
         />
       </section>
 
       <div class="topology-side">
         <PathInspector
           :topology="store.topology"
-          :policies="store.topology?.srv6_policies ?? []"
+          :policies="store.policies"
           :snapshot="store.snapshot"
           :selected-id="effectivePolicyId"
+          :actions="false"
           @select="selectedPolicyId = $event"
         />
         <LinkTable :topology="store.topology" :snapshot="store.snapshot" />
@@ -73,10 +93,9 @@ const voice = computed(() => store.voiceClass)
 
     <ClassChart
       :history="store.history"
-      :color="voice?.color ?? '#3ecf8e'"
-      :rate-mbps="voice?.queue.rate_mbps ?? null"
-      :ceil-mbps="voice?.queue.ceil_mbps ?? null"
-      :title="voice ? `${voice.name} throughput` : 'Voice throughput'"
+      :classes="store.classes"
+      metric="tx_mbps"
+      title="Per-class throughput"
     />
   </div>
 </template>

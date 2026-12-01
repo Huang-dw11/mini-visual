@@ -1,11 +1,46 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 
 import PathInspector from '../components/PathInspector.vue'
+import PolicyForm from '../components/PolicyForm.vue'
 import { useTelemetryStore } from '../stores/telemetry'
+import type { SRv6Policy } from '../types'
 
 const store = useTelemetryStore()
 const selected = ref<string | null>(null)
+const formOpen = ref(false)
+const editing = ref<SRv6Policy | null>(null)
+
+const selectedId = computed(
+  () => selected.value ?? store.activePolicy?.id ?? store.primaryPolicy?.id ?? null,
+)
+
+function openNew() {
+  editing.value = null
+  formOpen.value = true
+}
+
+function openEdit(policy: SRv6Policy) {
+  editing.value = policy
+  formOpen.value = true
+}
+
+async function save(payload: SRv6Policy) {
+  const ok = await store.savePolicy(payload, editing.value === null)
+  if (ok) {
+    formOpen.value = false
+    selected.value = payload.id
+  }
+}
+
+async function remove(policy: SRv6Policy) {
+  const ok = await store.deletePolicy(policy.id)
+  if (ok && selected.value === policy.id) selected.value = null
+}
+
+async function toggle(policy: SRv6Policy) {
+  await store.setPolicyActive(policy.id, !policy.active)
+}
 </script>
 
 <template>
@@ -14,36 +49,71 @@ const selected = ref<string | null>(null)
       <div>
         <h1>Paths</h1>
         <p class="muted">
-          desired segment list 来自配置；observed 来自 r1 上
+          desired segment list 来自配置；observed 来自 encap 节点上
           <code>ip -6 route get</code> 读到的 encap SID 栈。
+        </p>
+      </div>
+      <div class="view__badges">
+        <button type="button" class="btn" :disabled="store.saving" @click="store.applyTopology()">
+          Re-apply
+        </button>
+        <button type="button" class="btn btn--primary" :disabled="store.saving" @click="openNew">
+          New policy
+        </button>
+      </div>
+    </div>
+
+    <div v-if="!store.supervisorOnline" class="degraded">
+      <div>
+        <strong>Supervisor 未运行</strong>
+        <p class="muted">
+          policy 可以编辑并持久化到 <code>data/lab_state.json</code>；
+          启动 supervisor 后会自动同步，或用 Re-apply 手动推送。
         </p>
       </div>
     </div>
 
+    <PolicyForm
+      v-if="formOpen"
+      :initial="editing"
+      :nodes="store.topology?.nodes ?? []"
+      :links="store.topology?.links ?? []"
+      :classes="store.classes"
+      :policies="store.policies"
+      :busy="store.saving"
+      @save="save"
+      @cancel="formOpen = false"
+    />
+
     <div class="overview-grid">
       <PathInspector
         :topology="store.topology"
-        :policies="store.topology?.srv6_policies ?? []"
+        :policies="store.policies"
         :snapshot="store.snapshot"
-        :selected-id="selected ?? store.primaryPolicy?.id ?? null"
+        :selected-id="selectedId"
+        :busy="store.saving"
         @select="selected = $event"
+        @edit="openEdit"
+        @delete="remove"
+        @toggle="toggle"
       />
       <section class="panel">
-        <header class="panel__head"><h2>P1 note</h2></header>
+        <header class="panel__head"><h2>How to read this</h2></header>
         <div class="note-body">
           <p>
-            这条 policy 是静态的：h1 的 h2 流量在 r1 被 SRv6 encap，
-            segment list 为 <span class="mono">fd00:2::100 (End.X) → fd00:4::100 (End.DX6)</span>。
-          </p>
-          <p class="muted">
-            P2 才做 policy CRUD、desired vs observed 差异高亮和按 class 权重选路；
-            P1 只验证“配置 → 数据面 → 观测”这一条闭环。
+            激活一条 policy 会原子地撤销同一 encap 节点、同一目的地址上的竞争
+            policy，然后安装新的 encap 路由，并记录 <code>policy_changed</code>
+            事件。
           </p>
           <ul class="plain-list">
-            <li>r2：End.X，把包转到 r4</li>
-            <li>r4：End.DX6，弹出 SID 后交付给 h2</li>
-            <li>underlay：OSPFv3 让 locator fd00:2::/64、fd00:4::/64 可达</li>
+            <li>desired：配置的 segment list</li>
+            <li>observed：encap 节点路由里实际的 SID 栈</li>
+            <li>mismatch：observed 与 desired 不同 → status degraded</li>
+            <li>per-segment：沿节点路径展示每条链路的 tx/利用率/cost</li>
           </ul>
+          <p class="muted">
+            P2 不做自动重路由；拥塞→越界→自动切换留到 P3。
+          </p>
         </div>
       </section>
     </div>

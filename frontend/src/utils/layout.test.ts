@@ -30,12 +30,15 @@ const topology: TopologyInfo = {
     { id: 'h2', kind: 'host', mgmt_ip: null, sids: [], role: 'ce', x: 4, y: 0 },
   ],
   links: [
-    { id: 'h1-r1', src: 'h1', dst: 'r1', capacity_mbps: 10, delay_ms: 0, jitter_ms: 0, loss_pct: 0 },
-    { id: 'r1-r2', src: 'r1', dst: 'r2', capacity_mbps: 100, delay_ms: 0, jitter_ms: 0, loss_pct: 0 },
-    { id: 'r2-r4', src: 'r2', dst: 'r4', capacity_mbps: 100, delay_ms: 0, jitter_ms: 0, loss_pct: 0 },
-    { id: 'r4-h2', src: 'r4', dst: 'h2', capacity_mbps: 100, delay_ms: 0, jitter_ms: 0, loss_pct: 0 },
+    { id: 'h1-r1', src: 'h1', dst: 'r1', capacity_mbps: 10, delay_ms: 0, jitter_ms: 0, loss_pct: 0, cost: 10 },
+    { id: 'r1-r2', src: 'r1', dst: 'r2', capacity_mbps: 100, delay_ms: 0, jitter_ms: 0, loss_pct: 0, cost: 10 },
+    { id: 'r2-r4', src: 'r2', dst: 'r4', capacity_mbps: 100, delay_ms: 0, jitter_ms: 0, loss_pct: 0, cost: 10 },
+    { id: 'r4-h2', src: 'r4', dst: 'h2', capacity_mbps: 100, delay_ms: 0, jitter_ms: 0, loss_pct: 0, cost: 10 },
   ],
   qos_classes: [],
+  qos_attachment: null,
+  traffic_flows: [],
+  revision: 0,
   srv6_policies: [
     {
       id: 'voice-primary',

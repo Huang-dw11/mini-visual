@@ -1,7 +1,11 @@
 import type {
+  ApplyResult,
   Experiment,
   HealthResponse,
   LabEvent,
+  PolicyActivation,
+  QoSClass,
+  SRv6Policy,
   TelemetrySnapshot,
   TopologyInfo,
 } from '../types'
@@ -39,6 +43,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     }
     throw new ApiError(response.status, code, message)
   }
+  if (response.status === 204) return undefined as T
   return (await response.json()) as T
 }
 
@@ -58,6 +63,45 @@ export const api = {
   events: (experimentId: string) =>
     request<LabEvent[]>(
       `/events?experiment_id=${encodeURIComponent(experimentId)}`,
+    ),
+  applyTopology: () =>
+    request<ApplyResult>('/topology/apply', { method: 'POST' }),
+
+  classes: () => request<QoSClass[]>('/qos/classes'),
+  createClass: (payload: QoSClass) =>
+    request<QoSClass>('/qos/classes', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateClass: (id: string, payload: QoSClass) =>
+    request<QoSClass>(`/qos/classes/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  deleteClass: (id: string) =>
+    request<void>(`/qos/classes/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+
+  policies: () => request<SRv6Policy[]>('/srv6/policies'),
+  createPolicy: (payload: SRv6Policy) =>
+    request<SRv6Policy>('/srv6/policies', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updatePolicy: (id: string, payload: SRv6Policy) =>
+    request<SRv6Policy>(`/srv6/policies/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  deletePolicy: (id: string) =>
+    request<void>(`/srv6/policies/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  activatePolicy: (id: string, payload: PolicyActivation) =>
+    request<SRv6Policy>(
+      `/srv6/policies/${encodeURIComponent(id)}/activate`,
+      { method: 'POST', body: JSON.stringify(payload) },
     ),
 }
 

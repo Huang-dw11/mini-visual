@@ -3,21 +3,27 @@ import type { EChartsOption } from 'echarts'
 import { computed } from 'vue'
 
 import { useChart } from '../composables/useChart'
-import type { LinkStats, SRv6Policy, TelemetrySnapshot, TopologyInfo } from '../types'
-import {
-  classColor,
-  mbps,
-  pct,
-  utilizationColor,
-} from '../utils/format'
+import type {
+  ClassStats,
+  LinkStats,
+  OverlayMode,
+  SRv6Policy,
+  TelemetrySnapshot,
+  TopologyInfo,
+} from '../types'
+import { classColor, mbps, pct, utilizationColor } from '../utils/format'
 import { linkIdForPair, policyNodePath } from '../utils/layout'
 import { theme } from '../utils/theme'
 
-const props = defineProps<{
-  topology: TopologyInfo | null
-  snapshot: TelemetrySnapshot | null
-  selectedPolicyId: string | null
-}>()
+const props = withDefaults(
+  defineProps<{
+    topology: TopologyInfo | null
+    snapshot: TelemetrySnapshot | null
+    selectedPolicyId: string | null
+    overlay?: OverlayMode
+  }>(),
+  { overlay: 'path' },
+)
 
 interface TooltipLike {
   dataType?: string
@@ -49,6 +55,18 @@ const accent = computed(() =>
   classColor(props.topology, policy.value?.class_id),
 )
 
+const costRange = computed(() => {
+  const costs = (props.topology?.links ?? []).map((item) => item.cost)
+  if (costs.length === 0) return { min: 0, max: 1 }
+  return { min: Math.min(...costs), max: Math.max(...costs) }
+})
+
+function costRatio(cost: number): number {
+  const { min, max } = costRange.value
+  if (max <= min) return 0
+  return (cost - min) / (max - min)
+}
+
 const option = computed<EChartsOption>(() => {
   const topo = props.topology
   if (!topo) return { series: [] }
@@ -56,12 +74,20 @@ const option = computed<EChartsOption>(() => {
   const stats = new Map<string, LinkStats>(
     (props.snapshot?.links ?? []).map((item) => [item.link_id, item]),
   )
+  const classStats = new Map<string, ClassStats[]>()
+  for (const item of props.snapshot?.classes ?? []) {
+    const list = classStats.get(item.link_id) ?? []
+    list.push(item)
+    classStats.set(item.link_id, list)
+  }
+
   const onPath = new Set(pathNodes.value)
   const highlighted = pathLinks.value
   const hasPath = policy.value !== null
+  const mode = props.overlay
 
   const nodes = topo.nodes.map((node) => {
-    const active = hasPath && onPath.has(node.id)
+    const active = mode === 'path' && hasPath && onPath.has(node.id)
     return {
       id: node.id,
       name: node.id,
@@ -90,22 +116,38 @@ const option = computed<EChartsOption>(() => {
   const links = topo.links.map((link) => {
     const stat = stats.get(link.id)
     const utilization = stat?.utilization ?? 0
-    const active = hasPath && highlighted.has(link.id)
+    const onSelectedPath = hasPath && highlighted.has(link.id)
+
+    let color = utilizationColor(utilization)
+    let width = 1 + utilization * 6
+    let opacity = 0.7
+    let labelText = stat ? `${mbps(stat.tx_mbps)} · ${pct(utilization)}` : ''
+
+    if (mode === 'cost') {
+      const ratio = costRatio(link.cost)
+      color = utilizationColor(ratio)
+      width = 1 + ratio * 5
+      opacity = 0.85
+      labelText = `cost ${link.cost}`
+    } else if (mode === 'path') {
+      if (onSelectedPath) {
+        color = accent.value
+        width = 4 + utilization * 2
+        opacity = 0.95
+      } else {
+        opacity = 0.35
+        width = 0.8 + utilization * 2
+      }
+    }
+
     return {
       source: link.src,
       target: link.dst,
       value: stat?.tx_mbps ?? 0,
-      lineStyle: {
-        color: active ? accent.value : utilizationColor(utilization),
-        width: active ? 4 : 1 + utilization * 6,
-        opacity: active ? 0.95 : 0.7,
-        curveness: 0.04,
-      },
+      lineStyle: { color, width, opacity, curveness: 0.04 },
       label: {
-        show: utilization > 0.05,
-        formatter: stat
-          ? `${mbps(stat.tx_mbps)} · ${pct(utilization)}`
-          : '',
+        show: utilization > 0.05 || mode === 'cost',
+        formatter: labelText,
         color: theme.muted,
         fontSize: 10,
         backgroundColor: `${theme.canvas}cc`,
@@ -132,11 +174,19 @@ const option = computed<EChartsOption>(() => {
       )
       if (!link) return `${src} → ${dst}`
       const stat = stats.get(link.id)
+      const perClass = (classStats.get(link.id) ?? [])
+        .map(
+          (item) =>
+            `<span style="color:${classColor(topo, item.class_id)}">●</span> ` +
+            `${item.class_id}: ${mbps(item.tx_mbps)} · drops ${item.drops}`,
+        )
+        .join('<br/>')
       return (
         `<b>${link.id}</b><br/>${link.src} → ${link.dst}<br/>` +
-        `capacity: ${mbps(link.capacity_mbps)}<br/>` +
+        `capacity: ${mbps(link.capacity_mbps)} · delay ${link.delay_ms} ms · cost ${link.cost}<br/>` +
         `tx: ${mbps(stat?.tx_mbps ?? 0)} · rx: ${mbps(stat?.rx_mbps ?? 0)}<br/>` +
-        `utilization: ${pct(stat?.utilization ?? 0)}`
+        `utilization: ${pct(stat?.utilization ?? 0)}` +
+        (perClass ? `<br/>${perClass}` : '')
       )
     }
     return ''
@@ -175,16 +225,32 @@ const { el } = useChart(option)
   <div class="topology">
     <div ref="el" class="topology__canvas" />
     <div class="topology__legend">
-      <span class="legend__item">
-        <i class="legend__swatch" :style="{ background: theme.ok }" />&lt; 50%
-      </span>
-      <span class="legend__item">
-        <i class="legend__swatch" :style="{ background: theme.warn }" />50–80%
-      </span>
-      <span class="legend__item">
-        <i class="legend__swatch" :style="{ background: theme.bad }" />≥ 80%
-      </span>
-      <span v-if="policy" class="legend__item legend__item--path">
+      <template v-if="overlay === 'cost'">
+        <span class="legend__item">
+          <i class="legend__swatch" :style="{ background: theme.ok }" />
+          cost {{ costRange.min }}
+        </span>
+        <span class="legend__item">
+          <i class="legend__swatch" :style="{ background: theme.warn }" />
+          cost {{ Math.round((costRange.min + costRange.max) / 2) }}
+        </span>
+        <span class="legend__item">
+          <i class="legend__swatch" :style="{ background: theme.bad }" />
+          cost {{ costRange.max }}
+        </span>
+      </template>
+      <template v-else>
+        <span class="legend__item">
+          <i class="legend__swatch" :style="{ background: theme.ok }" />&lt; 50%
+        </span>
+        <span class="legend__item">
+          <i class="legend__swatch" :style="{ background: theme.warn }" />50–80%
+        </span>
+        <span class="legend__item">
+          <i class="legend__swatch" :style="{ background: theme.bad }" />≥ 80%
+        </span>
+      </template>
+      <span v-if="overlay === 'path' && policy" class="legend__item legend__item--path">
         <i class="legend__swatch" :style="{ background: accent }" />
         {{ policy.name }}
       </span>

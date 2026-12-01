@@ -3,40 +3,70 @@ import { graphic, type EChartsOption } from 'echarts'
 import { computed } from 'vue'
 
 import { useChart } from '../composables/useChart'
-import type { HistoryPoint } from '../types'
-import { clock, withAlpha } from '../utils/format'
+import type { HistoryPoint, QoSClass } from '../types'
+import { clock, shortBytes, withAlpha } from '../utils/format'
 import { theme } from '../utils/theme'
 
-const props = defineProps<{
-  history: HistoryPoint[]
-  color: string
-  rateMbps: number | null
-  ceilMbps: number | null
-  title?: string
-}>()
+type Metric = 'tx_mbps' | 'backlog_bytes' | 'drops'
+
+const props = withDefaults(
+  defineProps<{
+    history: HistoryPoint[]
+    classes: QoSClass[]
+    metric?: Metric
+    title?: string
+  }>(),
+  { metric: 'tx_mbps' },
+)
+
+function valueOf(point: HistoryPoint, classId: string): number {
+  const sample = point.classes[classId]
+  if (!sample) return 0
+  return sample[props.metric]
+}
+
+function formatValue(value: number): string {
+  if (props.metric === 'tx_mbps') return `${value.toFixed(2)} Mbps`
+  if (props.metric === 'backlog_bytes') return shortBytes(value)
+  return `${Math.round(value)}`
+}
 
 const option = computed<EChartsOption>(() => {
   const points = props.history
-  const values = points.map((point) => point.voice_mbps)
-  const peak = Math.max(props.ceilMbps ?? 10, ...values, 1)
-  const markLines: { yAxis: number; label?: { formatter: string } }[] = []
-  if (props.rateMbps) {
-    markLines.push({
-      yAxis: props.rateMbps,
-      label: { formatter: `rate ${props.rateMbps}` },
-    })
-  }
+  const series = props.classes.map((item, index) => ({
+    name: item.name,
+    type: 'line' as const,
+    smooth: true,
+    showSymbol: false,
+    lineStyle: { color: item.color, width: 2 },
+    areaStyle:
+      index === 0
+        ? {
+            color: new graphic.LinearGradient(0, 0, 0, 1, [
+              { offset: 0, color: withAlpha(item.color, 0.35) },
+              { offset: 1, color: withAlpha(item.color, 0.02) },
+            ]),
+          }
+        : undefined,
+    data: points.map((point) => [point.ts, valueOf(point, item.id)]),
+  }))
+
+  const allValues = points.flatMap((point) =>
+    props.classes.map((item) => valueOf(point, item.id)),
+  )
+  const peak = Math.max(1, ...allValues)
 
   return {
     backgroundColor: 'transparent',
     animationDurationUpdate: 650,
-    grid: { left: 46, right: 16, top: 18, bottom: 26 },
+    color: props.classes.map((item) => item.color),
+    grid: { left: 56, right: 16, top: 16, bottom: 26 },
     tooltip: {
       trigger: 'axis',
       backgroundColor: theme.surface,
       borderColor: theme.line,
       textStyle: { color: theme.ink, fontSize: 12 },
-      valueFormatter: (value) => `${Number(value).toFixed(2)} Mbps`,
+      valueFormatter: (value) => formatValue(Number(value)),
     },
     xAxis: {
       type: 'time',
@@ -53,53 +83,38 @@ const option = computed<EChartsOption>(() => {
       type: 'value',
       max: Math.ceil(peak * 1.15),
       splitLine: { lineStyle: { color: theme.grid } },
-      axisLabel: { color: theme.faint, fontSize: 10 },
-    },
-    series: [
-      {
-        name: props.title ?? 'voice',
-        type: 'line',
-        smooth: true,
-        showSymbol: false,
-        lineStyle: { color: props.color, width: 2 },
-        areaStyle: {
-          color: new graphic.LinearGradient(0, 0, 0, 1, [
-            { offset: 0, color: withAlpha(props.color, 0.35) },
-            { offset: 1, color: withAlpha(props.color, 0.02) },
-          ]),
-        },
-        markLine: markLines.length
-          ? {
-              silent: true,
-              symbol: 'none',
-              lineStyle: { color: theme.faint, type: 'dashed' },
-              label: {
-                color: theme.faint,
-                fontSize: 10,
-                position: 'insideStartTop',
-              },
-              data: markLines,
-            }
-          : undefined,
-        data: points.map((point) => [point.ts, point.voice_mbps]),
+      axisLabel: {
+        color: theme.faint,
+        fontSize: 10,
+        formatter: (value: number) => formatValue(value),
       },
-    ],
+    },
+    series,
   }
 })
 
 const { el } = useChart(option)
+
+const heading = computed(() => props.title ?? 'Class throughput')
+const unit = computed(() => {
+  if (props.metric === 'tx_mbps') return 'Mbps'
+  if (props.metric === 'backlog_bytes') return 'bytes'
+  return 'packets'
+})
 </script>
 
 <template>
   <section class="panel">
     <header class="panel__head">
-      <h2>{{ title ?? 'Voice throughput' }}</h2>
-      <span class="muted">last {{ history.length }}s · 1 Hz</span>
+      <h2>{{ heading }}</h2>
+      <span class="muted">
+        {{ unit }} · last {{ history.length }}s · 1 Hz
+      </span>
     </header>
     <div class="chart">
       <div ref="el" class="chart__canvas" />
       <div v-if="history.length === 0" class="chart__empty">
-        等待遥测：启动实验后此处显示 voice class 的每类吞吐
+        等待遥测：启动实验后此处显示每个 QoS class 的时序
       </div>
     </div>
   </section>

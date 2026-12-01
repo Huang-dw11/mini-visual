@@ -18,6 +18,7 @@ export interface Link {
   delay_ms: number
   jitter_ms: number
   loss_pct: number
+  cost: number
 }
 
 export interface QueueParams {
@@ -52,6 +53,22 @@ export interface SRv6Policy {
   encap_node: string | null
 }
 
+export interface QoSAttachment {
+  node: string
+  link_id: string
+  ifname: string
+  parent: string
+}
+
+export interface TrafficFlow {
+  src: string
+  dst: string
+  udp_port: number
+  mbps: number
+  packet_len: number
+  class_id: string
+}
+
 export interface TopologyInfo {
   id: string
   name: string
@@ -59,6 +76,22 @@ export interface TopologyInfo {
   links: Link[]
   qos_classes: QoSClass[]
   srv6_policies: SRv6Policy[]
+  qos_attachment: QoSAttachment | null
+  traffic_flows: TrafficFlow[]
+  revision: number
+}
+
+export interface PolicyActivation {
+  active: boolean
+}
+
+export type OverlayMode = 'health' | 'cost' | 'path'
+
+export interface ApplyResult {
+  applied: boolean
+  revision: number
+  supervisor_revision: number | null
+  detail: string | null
 }
 
 export interface LinkStats {
@@ -160,9 +193,15 @@ export type WsMessage =
   | ({ type: 'telemetry' } & TelemetrySnapshot)
   | { type: 'status'; supervisor: SupervisorStatus }
 
+export interface ClassSample {
+  tx_mbps: number
+  packets: number
+  drops: number
+  overlimits: number
+  backlog_bytes: number
+}
+
 export interface HistoryPoint {
   ts: number
-  voice_mbps: number
-  drops: number
-  backlog_bytes: number
+  classes: Record<string, ClassSample>
 }

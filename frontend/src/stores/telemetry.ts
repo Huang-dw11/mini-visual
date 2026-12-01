@@ -16,8 +16,8 @@ import type {
 
 type WsState = 'idle' | 'connecting' | 'open' | 'closed' | 'error'
 
-const HISTORY_LIMIT = 60
-const EVENT_LIMIT = 100
+const HISTORY_LIMIT = 120
+const EVENT_LIMIT = 200
 
 function messageOf(error: unknown): string {
   if (error instanceof ApiError) return `${error.code}: ${error.message}`
@@ -36,6 +36,7 @@ export const useTelemetryStore = defineStore('telemetry', () => {
   const wsState = ref<WsState>('idle')
   const error = ref<string | null>(null)
   const busy = ref(false)
+  const saving = ref(false)
 
   const activeExperiment = computed<Experiment | null>(
     () => experiments.value.find((item) => item.id === activeId.value) ?? null,
@@ -49,11 +50,19 @@ export const useTelemetryStore = defineStore('telemetry', () => {
       activeExperiment.value?.status === 'running' ||
       health.value?.supervisor.running === true,
   )
-  const voiceClass = computed<QoSClass | null>(
-    () => topology.value?.qos_classes[0] ?? null,
+  const classes = computed<QoSClass[]>(() => topology.value?.qos_classes ?? [])
+  const policies = computed<SRv6Policy[]>(
+    () => topology.value?.srv6_policies ?? [],
   )
-  const primaryPolicy = computed<SRv6Policy | null>(
-    () => topology.value?.srv6_policies[0] ?? null,
+  const voiceClass = computed<QoSClass | null>(
+    () =>
+      classes.value.find((item) => item.id === 'voice') ??
+      classes.value[0] ??
+      null,
+  )
+  const primaryPolicy = computed<SRv6Policy | null>(() => policies.value[0] ?? null)
+  const activePolicy = computed<SRv6Policy | null>(
+    () => policies.value.find((item) => item.active) ?? primaryPolicy.value,
   )
   const latestEvents = computed(() =>
     [...events.value].sort((a, b) => b.ts - a.ts),
@@ -84,15 +93,15 @@ export const useTelemetryStore = defineStore('telemetry', () => {
     snapshot.value = next
     addEvents(next.events)
 
-    const voice = next.classes.find(
-      (item) => item.class_id === voiceClass.value?.id,
-    )
-    if (!voice) return
-    const point: HistoryPoint = {
-      ts: next.ts,
-      voice_mbps: voice.tx_mbps,
-      drops: voice.drops,
-      backlog_bytes: voice.backlog_bytes,
+    const point: HistoryPoint = { ts: next.ts, classes: {} }
+    for (const stat of next.classes) {
+      point.classes[stat.class_id] = {
+        tx_mbps: stat.tx_mbps,
+        packets: stat.packets,
+        drops: stat.drops,
+        overlimits: stat.overlimits,
+        backlog_bytes: stat.backlog_bytes,
+      }
     }
     const last = history.value[history.value.length - 1]
     if (last && Math.floor(last.ts / 1000) === Math.floor(point.ts / 1000)) {
@@ -158,6 +167,33 @@ export const useTelemetryStore = defineStore('telemetry', () => {
     wsState.value = 'idle'
   }
 
+  async function refreshTopology() {
+    topology.value = await api.topology()
+  }
+
+  async function refreshEvents() {
+    events.value = (await api.events(activeId.value)).slice(-EVENT_LIMIT)
+  }
+
+  async function refreshHealth() {
+    try {
+      const healthResult = await api.health()
+      const experimentList = await api.experiments()
+      health.value = healthResult
+      if (experimentList.length > 0) {
+        experiments.value = experimentList
+        if (!experimentList.some((item) => item.id === activeId.value)) {
+          activeId.value = experimentList[0].id
+        }
+      }
+      // Recover if the supervisor was started/stopped outside this page.
+      if (healthResult.supervisor.running) connect()
+      else disconnect()
+    } catch (err) {
+      error.value = messageOf(err)
+    }
+  }
+
   async function bootstrap() {
     error.value = null
     try {
@@ -186,25 +222,6 @@ export const useTelemetryStore = defineStore('telemetry', () => {
     }
   }
 
-  async function refreshHealth() {
-    try {
-      const healthResult = await api.health()
-      const experimentList = await api.experiments()
-      health.value = healthResult
-      if (experimentList.length > 0) {
-        experiments.value = experimentList
-        if (!experimentList.some((item) => item.id === activeId.value)) {
-          activeId.value = experimentList[0].id
-        }
-      }
-      // Recover if the supervisor was started/stopped outside this page.
-      if (healthResult.supervisor.running) connect()
-      else disconnect()
-    } catch (err) {
-      error.value = messageOf(err)
-    }
-  }
-
   async function startExperiment() {
     busy.value = true
     error.value = null
@@ -213,6 +230,8 @@ export const useTelemetryStore = defineStore('telemetry', () => {
     try {
       replaceExperiment(await api.start(activeId.value))
       await refreshHealth()
+      await refreshTopology()
+      await refreshEvents()
       connect()
     } catch (err) {
       error.value = messageOf(err)
@@ -230,11 +249,71 @@ export const useTelemetryStore = defineStore('telemetry', () => {
       replaceExperiment(await api.stop(activeId.value))
       disconnect()
       await refreshHealth()
+      await refreshEvents()
     } catch (err) {
       error.value = messageOf(err)
       await refreshHealth()
     } finally {
       busy.value = false
+    }
+  }
+
+  async function mutate(action: () => Promise<unknown>): Promise<boolean> {
+    saving.value = true
+    error.value = null
+    try {
+      await action()
+      await refreshTopology()
+      await refreshEvents()
+      return true
+    } catch (err) {
+      error.value = messageOf(err)
+      return false
+    } finally {
+      saving.value = false
+    }
+  }
+
+  function saveClass(payload: QoSClass, isNew: boolean): Promise<boolean> {
+    return mutate(() =>
+      isNew
+        ? api.createClass(payload)
+        : api.updateClass(payload.id, payload),
+    )
+  }
+
+  function deleteClass(id: string): Promise<boolean> {
+    return mutate(() => api.deleteClass(id))
+  }
+
+  function savePolicy(payload: SRv6Policy, isNew: boolean): Promise<boolean> {
+    return mutate(() =>
+      isNew
+        ? api.createPolicy(payload)
+        : api.updatePolicy(payload.id, payload),
+    )
+  }
+
+  function deletePolicy(id: string): Promise<boolean> {
+    return mutate(() => api.deletePolicy(id))
+  }
+
+  function setPolicyActive(id: string, active: boolean): Promise<boolean> {
+    return mutate(() => api.activatePolicy(id, { active }))
+  }
+
+  async function applyTopology(): Promise<boolean> {
+    saving.value = true
+    error.value = null
+    try {
+      await api.applyTopology()
+      await refreshEvents()
+      return true
+    } catch (err) {
+      error.value = messageOf(err)
+      return false
+    } finally {
+      saving.value = false
     }
   }
 
@@ -249,17 +328,29 @@ export const useTelemetryStore = defineStore('telemetry', () => {
     wsState,
     error,
     busy,
+    saving,
     activeExperiment,
     supervisorOnline,
     starting,
     running,
+    classes,
+    policies,
     voiceClass,
     primaryPolicy,
+    activePolicy,
     latestEvents,
     bootstrap,
     refreshHealth,
+    refreshTopology,
+    refreshEvents,
     startExperiment,
     stopExperiment,
+    saveClass,
+    deleteClass,
+    savePolicy,
+    deletePolicy,
+    setPolicyActive,
+    applyTopology,
     connect,
     disconnect,
   }

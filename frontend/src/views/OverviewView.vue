@@ -14,9 +14,10 @@ const voiceStats = computed(() => {
   return store.snapshot?.classes.find((item) => item.class_id === id) ?? null
 })
 
-const primaryPath = computed(
-  () => store.snapshot?.paths[0] ?? null,
-)
+const primaryPath = computed(() => {
+  const id = store.activePolicy?.id
+  return store.snapshot?.paths.find((item) => item.policy_id === id) ?? null
+})
 
 const accessLink = computed(() =>
   store.snapshot?.links.find((item) => item.link_id === 'h1-r1') ?? null,
@@ -38,7 +39,7 @@ const latest = computed(
     <div class="view__head">
       <div>
         <h1>Overview</h1>
-        <p class="muted">P1 vertical slice · 4 routers + 2 hosts</p>
+        <p class="muted">P2 · 4 routers + 2 hosts · 3 QoS classes · 2 SRv6 policies</p>
       </div>
     </div>
 
@@ -82,10 +83,9 @@ const latest = computed(
     <div class="overview-grid">
       <ClassChart
         :history="store.history"
-        :color="store.voiceClass?.color ?? '#3ecf8e'"
-        :rate-mbps="store.voiceClass?.queue.rate_mbps ?? null"
-        :ceil-mbps="store.voiceClass?.queue.ceil_mbps ?? null"
-        :title="store.voiceClass ? `${store.voiceClass.name} throughput` : 'Voice throughput'"
+        :classes="store.classes"
+        metric="tx_mbps"
+        title="Per-class throughput"
       />
       <EventList :events="store.latestEvents" :limit="6" title="Recent events" />
     </div>
