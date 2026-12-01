@@ -7,8 +7,8 @@ Vue 3 + Vite + TypeScript 单页应用：拓扑、SRv6 路径、QoS 曲线、事
 - Vue 3 + Vite + TypeScript（`strict`）
 - Vue Router、Pinia
 - ECharts：拓扑、流动线、时序图
-- Naive UI 或 Element Plus（二选一，P1 再定）
-- AntV X6：仅当需要拓扑/路径编辑时引入
+- 不引入 UI 框架：P2 的 class/policy 编辑器用原生表单 + CSS tokens
+- AntV X6：仅当需要拓扑/路径拖拽编辑时引入
 
 > React 替代方案：React + Vite + TS + React Flow + ECharts。架构不变；
 > 团队更熟 React 时再切换，见 [`../docs/DEVELOPMENT.md`](../docs/DEVELOPMENT.md)。
@@ -20,28 +20,32 @@ Vue 3 + Vite + TypeScript 单页应用：拓扑、SRv6 路径、QoS 曲线、事
 - **X6 只用于拓扑/路径编辑**：端口、锚点、连线路由、snapline、history、stencil
   等编辑能力比 ECharts 完整；Vue 用 `@antv/x6-vue-shape` 渲染自定义节点。
 - **不要让 X6 和 ECharts 共用同一块画布**：编辑页用 X6，运行/监控页用 ECharts。
-- P1 可以完全不做编辑：拓扑从 JSON 渲染，只读；P2 再加 X6 编辑器。
+- P1 拓扑只读；P2 的 class/policy 编辑用普通表单（`ClassForm`/`PolicyForm`），
+  不需要 X6；只有以后要拖拽拓扑/端口时才引入 X6。
 
 ## 目录
 
 ```text
 src/
-├── api/          REST / WebSocket 客户端
-├── components/   TopologyCanvas、LinkTable、ClassChart、PathInspector
-├── views/        Overview、Topology、Paths、QoS、Experiments、Events
-├── stores/       Pinia：experiment、telemetry、selection
+├── api/          REST / WebSocket 客户端（含 CRUD）
+├── components/   TopologyCanvas、LinkTable、ClassChart、PathInspector、
+│                 ClassForm、PolicyForm、EventList
+├── views/        Overview、Topology、Paths、QoS、Events
+├── stores/       Pinia：telemetry（拓扑/快照/历史/CRUD 动作）
 ├── types/        与后端模型同构的 TS 类型
-└── utils/        插值、颜色、降采样、格式化
+└── utils/        颜色、格式化、路径布局
 ```
 
-## 页面
+## 页面（P2）
 
-- **Overview**：实验状态、健康摘要、当前告警；
-- **Topology**：主工作区；节点/链路/SID、流量动画、overlay 切换；
-- **Paths**：policy 列表、desired vs observed、SID 列表、逐段指标；
-- **QoS**：class、DSCP、队列参数、每 class 吞吐/丢包/队列；
-- **Experiments**：创建/启动/停止、场景、历史/回放；
-- **Events**：时间线。
+- **Overview**：实验状态、健康摘要、当前告警、多 class 吞吐；
+- **Topology**：主工作区；节点/链路/SID；overlay **health / cost / path**；
+  链路表含 delay/cost/逐 class chip；
+- **Paths**：policy 创建/编辑/删除/激活；desired vs observed；SID 标签；
+  逐段链路指标；
+- **QoS**：class 创建/编辑/删除；DSCP、rate/ceil、share；per-class
+  吞吐/backlog 曲线；演示流表；
+- **Events**：时间线（含 `policy_changed`）。
 
 ## 开发
 

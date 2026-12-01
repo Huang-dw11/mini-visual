@@ -27,9 +27,12 @@
 ## 约定
 
 - 拓扑放 `topologies/`，配置模板放 `configs/`，脚本放 `scripts/`。
-- P1（已实现）：4 路由器 + 2 主机（先不做 DC），1 条 SRv6 policy，1 个 HTB class。
-- FRR：P1 用 OSPFv3；需要 IS-IS 时参考 `references/rose-srv6-tutorial/`。
-- QoS：HTB leaf class + DSCP 分类；`tc -s class` 是遥测来源；
-  带宽整形和 netem 时延不要放同一接口。
+- P2（代码完成，待 VM 复验）：4 路由器 + 2 主机（先不做 DC），
+  3 个 HTB class、2 条 SRv6 policy（primary/backup）、3 条 DSCP 演示流。
+- FRR：用 OSPFv3；需要 IS-IS 时参考 `references/rose-srv6-tutorial/`。
+- QoS：HTB leaf class + iperf3 `--dscp` + `tc flower ip_tos`；
+  `tc -s class` 是每 class 遥测来源；带宽整形和 netem 时延不要放同一接口。
 - SRv6：`enable_srv6`、`SRv6Encap`、`LocalSIDTable`、`End/End.X/End.T/End.DT6`。
+- 运行中配置：backend 调 `apply`；`supervisor/config.py` 重新校验并只生成
+  固定参数列表；失败回滚旧 classes/policies。
 - 每次启动输出实验 ID、节点/链路/SID 清单；停止时清理干净。

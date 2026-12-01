@@ -86,6 +86,22 @@
 - 修改 class 带宽后，`tc -s` 和页面曲线同步变化；
 - 非法输入（不存在的节点/SID、越界带宽）被后端拒绝。
 
+> **2026-12-01 P2 实现记录（代码完成，VM 复验待做）**：
+> 完成 `qos_classes`/`srv6_policies` CRUD + `data/lab_state.json` 持久化 +
+> revision/回滚；supervisor 新增 `apply` 命令，运行中重建 HTB + DSCP
+> `tc flower ip_tos`，policy 用 `ip -6 route replace … encap seg6` 热更新，
+> 失败回滚；新增 r3 SID `fd00:3::100` 与 `voice-backup` 备路径；
+> 三条演示流用 iperf3 `--dscp` 打 EF/AF41/BE，合计 24 Mbps 进入 10 Mbps
+> 接入链路；前端完成 QoS/Paths CRUD 表单、topology health/cost/path
+> overlay、逐 class 曲线与链路表逐 class 指标。
+> 已验证：`ruff` + 24 个后端测试、前端 type-check/build/vitest；
+> 用 mock supervisor 在隔离 socket 上跑通 create/update/activate/delete、
+> 启动同步、快照与 supervisor 回读。
+> **待真实 VM 验证**：当前运行的 supervisor 是 P1 进程，需先 stop 再用 P2
+> 代码重启，才能验证 DSCP 分类、live HTB apply、r3 备路径和 Activate 切换。
+> 一键自检：`netlab/scripts/verify_p2.py`（`classes/primary/backup/restore`
+> 四项 PASS），或在 Web 端按 QoS/Paths 页面操作后看 `tc -s` 与曲线。
+
 ## P3：流量动画、实验与回放（第 7–10 周）
 
 **范围**

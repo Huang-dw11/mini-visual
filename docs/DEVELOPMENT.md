@@ -306,6 +306,19 @@ sudo env PATH=/usr/lib/frr:$PATH \
 
 预期输出以 `RESULT: srv6=PASS qos=PASS data=PASS` 结束。
 
+P2 自检（三个 DSCP class + live apply + r3 备路径；先停掉其他 lab）：
+
+```bash
+backend/.venv/bin/python netlab/scripts/stop_topology.py
+sudo env PATH=/usr/lib/frr:$PATH \
+  backend/.venv/bin/python netlab/scripts/verify_p2.py
+```
+
+预期输出以
+`RESULT: classes=PASS primary=PASS backup=PASS restore=PASS` 结束；
+它会检查三条 iperf3 流都被 DSCP 分类到对应 HTB class、r1 的 primary
+encap 路由走 r1-eth0，切到 backup 后走 r1-eth1（r3 方向），再切回 primary。
+
 > 如果 `check_srv6_compatibility()` 为 False，先确认内核带 SRv6、
 > IPMininet 在节点 netns 内设置了 `seg6_enabled=1`、以及你用的是 venv 里的
 > IPMininet。宿主机全局 `seg6_enabled=0` 不影响实验。
@@ -364,10 +377,11 @@ sudo backend/.venv/bin/python netlab/scripts/stop_topology.py --all
 - 清理前先确认没有其他实验在跑；
 - `mn -c` 只在 VM 内、确认无其他 namespace 时使用。
 
-### 4.4 P1 端到端启动顺序
+### 4.4 P2 端到端启动与复验
 
-P1 的 supervisor 以 root 运行，backend 以普通用户运行，两者通过
-`data/supervisor.sock`（JSON Lines）通信。
+P1/P2 的 supervisor 以 root 运行，backend 以普通用户运行，两者通过
+`data/supervisor.sock`（JSON Lines）通信。**改动 supervisor 代码（如 P2 的
+`apply` 命令）后必须停止旧进程再重启**，否则它仍在跑内存里的 P1 代码。
 
 ```bash
 # 终端 A（VM 内，root）：启动拓扑 + HTB + SRv6 + 1 Hz 采集
@@ -406,6 +420,37 @@ backend/.venv/bin/python netlab/scripts/mock_supervisor.py
 backend/.venv/bin/python netlab/scripts/stop_topology.py
 sudo aa-enforce /etc/apparmor.d/ospfd /etc/apparmor.d/ospf6d   # 如之前 complain
 ```
+
+P2 复验（VM 内，按 `docs/ROADMAP.md` 的验收项）：
+
+```bash
+# 1) 三个 class 与两条 policy 出现在页面/API
+curl -s http://127.0.0.1:8000/api/v1/topology | python3 -m json.tool
+
+# 2) 创建/修改 class，观察 tc 与曲线（示例：临时新增 gaming）
+curl -s -X POST http://127.0.0.1:8000/api/v1/qos/classes \
+  -H 'content-type: application/json' \
+  -d '{"id":"gaming","name":"Gaming","dscp":[18],"priority":4,
+       "bandwidth_share":0,"queue":{"kind":"htb","rate_mbps":1,
+       "ceil_mbps":10,"priority":4},"color":"#a78bfa"}'
+# supervisor 运行中会立即 apply；页面 QoS 曲线出现 gaming，tc -s 有 5:40
+
+# 3) 从主路径切到备路径（原子，记录 policy_changed）
+curl -s -X POST http://127.0.0.1:8000/api/v1/srv6/policies/voice-backup/activate \
+  -H 'content-type: application/json' -d '{"active":true}'
+# r1 上 ip -6 route get <h2> 应从 fd00:2::100 变成 fd00:3::100
+
+# 4) 非法输入应被拒绝
+curl -s -X POST http://127.0.0.1:8000/api/v1/srv6/policies \
+  -H 'content-type: application/json' \
+  -d '{"id":"bad","name":"bad","src":"h1","dst":"h2","class_id":"voice",
+       "segment_list":["fd00:9::1"],"mode":"encap","active":false,
+       "encap_node":"r1"}'   # -> 422 SRV6_POLICY_UNKNOWN_SID
+```
+
+> `data/lab_state.json` 会被 CRUD 改写；想回到 seed 状态，停止 backend 后
+> 删除该文件即可（`data/` 已 gitignore）。恢复后 `POST /api/v1/topology/apply`
+> 或直接 start 会把 seed 配置推回 supervisor。
 
 后端依赖用 `uv sync --inexact` 安装，避免删掉 venv 里已有的
 `mininet` / `ipmininet`（它们是本地源码，不写进 `pyproject.toml`）。
@@ -450,13 +495,19 @@ npm run type-check
 npm run build
 ```
 
-P1 至少覆盖：
+P1/P2 覆盖：
 
-- 拓扑/策略数据模型校验；
-- supervisor 命令构造（不真正执行 root 命令，mock subprocess）；
-- `tc -s` 解析（用固定文本样例）；
+- 拓扑/策略/QoS 数据模型与跨对象校验；
+- class/policy CRUD、持久化 round-trip、失败回滚；
+- supervisor `apply` 的纯函数校验与固定命令构造
+  （`netlab/supervisor/config.py`，不启动 Mininet）；
+- `tc -s` 解析（固定文本样例）、DSCP→ip_tos 编码；
 - WebSocket 快照序列化；
 - 前端拓扑数据转换（节点/边/路径 → ECharts option）。
+
+测试不会连接真实 supervisor：`backend/tests/conftest.py` 把
+`MINIVISUAL_SOCKET` / `MINIVISUAL_STATE` 指到临时目录，避免误触正在运行的
+root lab 或改写 `data/lab_state.json`。
 
 ## 7. 常见问题
 

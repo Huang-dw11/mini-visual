@@ -9,28 +9,40 @@
 
 ## 当前状态
 
-**P1（垂直切片，2026-11-26 已验证）**：4 路由器 + 2 主机的 lab 已跑通。
+**P1（垂直切片，2026-11-26 已在 VM 验证）**：4 路由器 + 2 主机的 lab、
+OSPFv3 underlay、SRv6 policy、HTB voice、1 Hz 采集和 Web 闭环。
 
-- `netlab/topologies/lab_basic.json` 是拓扑/QoS/SRv6 的唯一元数据；
-  `lab_basic.py` 翻译成 IPMininet（OSPFv3 + 2-SID SRv6 + HTB voice）。
-- `netlab/scripts/run_topology.py` 是 root supervisor：启动 IPNet、配 HTB/SRv6、
-  等 OSPFv3 收敛、启动 iperf3 演示流量、1 Hz 采集，经
-  `data/supervisor.sock` 提供 JSON Lines 控制接口。
-- `backend/` 是 FastAPI 服务：`/api/v1/topology`、experiments start/stop、
-  telemetry snapshot、events、`/ws/telemetry`；supervisor 离线时降级为 503。
-- `frontend/` 是 Vue 3 + Vite + TS + Pinia + ECharts：拓扑、链路利用率、
-  SRv6 desired/observed SID、voice 曲线、事件列表。
-- 真实 VM 验证：h1→h2 经 `fd00:2::100 → fd00:4::100`，voice class
-  ~8.5 Mbps / h1-r1 ~85% 利用率；`stop` 后无 namespace/FRR/iperf3 残留。
-- 无 root 开发前端可用 `netlab/scripts/mock_supervisor.py` 产生合成快照。
+**P2（策略与 QoS 可视化，2026-12-01 代码完成）**：
+
+- `netlab/topologies/lab_basic.json` 仍是拓扑/演示流量的 seed；
+  `qos_classes` / `srv6_policies` 的 CRUD 持久化到 `data/lab_state.json`
+  （`MINIVISUAL_STATE` 可覆盖），带 revision 和失败回滚。
+- 三个 QoS class：voice（EF，5:10）、streaming（AF41，5:20）、bulk（BE，5:30）；
+  三条 iperf3 UDP 流（4/8/12 Mbps，`--dscp` 46/34/0）合计 24 Mbps 进入
+  10 Mbps 接入链路，制造拥塞；`tc flower ip_tos` 按 DSCP 分类。
+- 两条 SRv6 policy：`voice-primary`（r2→r4）和 `voice-backup`（r3→r4，
+  新增 r3 SID `fd00:3::100`）；Activate 会原子撤销同 dst 的竞争 policy。
+- supervisor 新增 `apply` 命令：运行中重建 HTB、热更新 encap 路由；
+  失败时回滚旧配置。backend 启动/start/CRUD 都会同步 revision。
+- backend 新增 `/qos/classes`、`/srv6/policies` CRUD、`/topology/apply`、
+  `/topology/supervisor` 回读；非法节点/SID、越界带宽、share 超 1、删除
+  被引用 class 都会被拒绝。
+- frontend 新增 QoS/Paths 编辑表单、Topology 的 health/cost/path overlay、
+  多 class 吞吐/backlog 曲线、链路表逐 class 指标。
+- 已验证：ruff、24 个后端测试、前端 type-check/build/vitest、mock supervisor
+  隔离 e2e（CRUD → 启动同步 → 快照 → 回读）。
+- **待真实 VM 复验**：当前 supervisor 是 P1 进程，需要先 stop 再用 P2 代码
+  重启，才能验证 DSCP 分类、live HTB apply、r3 备路径和 Activate 切换。
+  步骤见 [`docs/ROADMAP.md`](docs/ROADMAP.md) P2 记录与
+  [`docs/DEVELOPMENT.md §4.4`](docs/DEVELOPMENT.md#44-p2-端到端启动与复验)。
 
 P0 环境（Python 3.12.16、Mininet 2.3.1b4、IPMininet v1.3.1、FRR 10.5.1）
 保持不变；Ubuntu 26.04 的 AppArmor 处理见
 [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md#31-系统包与-frr)。
+无 root 开发前端可用 `netlab/scripts/mock_supervisor.py`（已支持 `apply`）。
 
-启动顺序见 [`docs/DEVELOPMENT.md §4.4`](docs/DEVELOPMENT.md#44-p1-端到端启动顺序)。
-下一步按 [`docs/ROADMAP.md`](docs/ROADMAP.md) 的 P2 做 class/policy CRUD 与
-拓扑 overlay。
+下一步按 [`docs/ROADMAP.md`](docs/ROADMAP.md)：VM 复验 P2 验收项，然后进入
+P3（流量动画、拥塞→越界→重路由场景、历史回放）。
 
 ## 目标与非目标
 

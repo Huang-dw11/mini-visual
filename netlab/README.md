@@ -19,7 +19,8 @@ scripts/      run_topology.py、stop_topology.py、mock_supervisor.py、verify_p
 configs/      FRR / tc / SRv6 模板；从 ROSE tutorial 借鉴时要注明来源
 ```
 
-P1 的平台入口（4 路由器 + 2 主机、OSPFv3、2-SID SRv6、1 个 voice HTB class）：
+P2 的平台入口（4 路由器 + 2 主机、OSPFv3、3 个 HTB class、
+primary/backup 两条 SRv6 policy、3 条 DSCP 演示流）：
 
 ```bash
 # root：启动实验 + 1 Hz 采集
@@ -33,30 +34,40 @@ backend/.venv/bin/python netlab/scripts/stop_topology.py
 backend/.venv/bin/python netlab/scripts/mock_supervisor.py
 ```
 
-一次性自检（不常驻）仍然可用：
+一次性自检（不常驻）：
 
 ```bash
+# P1：OSPFv3 + SRv6 + 单个 voice HTB
 sudo env PATH=/usr/lib/frr:$PATH \
   backend/.venv/bin/python netlab/scripts/verify_p1.py
+
+# P2：三个 DSCP class + live apply + r3 备路径
+sudo env PATH=/usr/lib/frr:$PATH \
+  backend/.venv/bin/python netlab/scripts/verify_p2.py
 ```
 
-预期以 `RESULT: srv6=PASS qos=PASS data=PASS` 结束。前置条件（FRR daemon
-PATH、`frr`/`frrvty` 组、`ospfd`/`ospf6d` AppArmor complain）见
+预期 P1 以 `RESULT: srv6=PASS qos=PASS data=PASS` 结束，P2 以
+`RESULT: classes=PASS primary=PASS backup=PASS restore=PASS` 结束。
+运行前先停掉其他 lab（`stop_topology.py`）。前置条件（FRR daemon PATH、
+`frr`/`frrvty` 组、`ospfd`/`ospf6d` AppArmor complain）见
 `docs/DEVELOPMENT.md` §3.1。
 
 ## 拓扑阶段
 
-- P1（已实现）：4 路由器 + 2 主机，1 条 SRv6 policy，1 个 HTB class；
-- P2：3 个 QoS class（voice/streaming/bulk），2–3 条 policy；
-- P3：主/备路径 + 拥塞/SLA 场景。
+- P1（已在 VM 验证）：4 路由器 + 2 主机，1 条 SRv6 policy，1 个 HTB class；
+- P2（代码完成，待 VM 复验）：3 个 QoS class、2 条 policy（primary/backup）、
+  r3 SID、DSCP 分类、运行中 `apply`；
+- P3：拥塞 → SLA 越界 → 自动重路由 + 历史回放。
 
 ## 关键配置
 
 - `seg6_enabled` 由 IPMininet 在每个节点 netns 内开启；不要改宿主机全局；
-- FRR：P1 用 OSPFv3 发布 locator；需要 IS-IS 时参考 `references/rose-srv6-tutorial/`；
+- FRR：用 OSPFv3 发布 locator；需要 IS-IS 时参考 `references/rose-srv6-tutorial/`；
 - SRv6：IPMininet `enable_srv6`、`SRv6Encap`、`LocalSIDTable`、`End/End.X/End.T/End.DT6`；
-- QoS：HTB leaf class + UDP/5004 分类（P1；DSCP 字段匹配 P2 再做）；
-  `tc -j -s class` 作为遥测来源；
+- QoS：HTB leaf class + iperf3 `--dscp` + `tc flower ip_tos <dscp<<2>/0xfc`
+  （P2）；`tc -j -s class` 是每 class 遥测来源；
+- 运行中修改 class/policy：backend 调 supervisor `apply`，supervisor 用
+  `netlab/supervisor/config.py` 重新校验并固定参数；失败回滚旧配置；
 - 带宽整形与 netem 时延不要放同一接口（见 IPMininet `docs/tc.rst`）。
 
 ## 脚本约定

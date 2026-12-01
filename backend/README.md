@@ -44,24 +44,36 @@ uv sync --inexact
 > 避免删掉 venv 里已有的本地 `mininet`/`ipmininet`。
 > Python 版本固定 3.12，见根目录 `.python-version`。
 
-## P1 端点
+## P1/P2 端点
 
 - `GET /api/v1/health`（supervisor 离线时返回 `status=degraded`）
-- `GET /api/v1/topology`（读取 `netlab/topologies/lab_basic.json`）
+- `GET /api/v1/topology`（base JSON + `data/lab_state.json` + revision）
+- `POST /api/v1/topology/apply`（把持久化配置推给 supervisor）
+- `GET /api/v1/topology/supervisor`（supervisor 内存配置回读）
 - `GET/POST /api/v1/experiments`
 - `GET /api/v1/experiments/{id}`
-- `POST /api/v1/experiments/{id}/start`
+- `POST /api/v1/experiments/{id}/start`（先 apply 当前配置）
 - `POST /api/v1/experiments/{id}/stop`
+- `GET/POST /api/v1/qos/classes`
+- `GET/PUT/DELETE /api/v1/qos/classes/{id}`
+- `GET/POST /api/v1/srv6/policies`
+- `GET/PUT/DELETE /api/v1/srv6/policies/{id}`
+- `POST /api/v1/srv6/policies/{id}/activate`（`{"active": true|false}`，原子切换）
 - `GET /api/v1/telemetry/snapshot?experiment_id=`（离线 503）
 - `GET /api/v1/events?experiment_id=`
 - `WS /ws/telemetry?experiment_id=`
 
-P1 的 supervisor IPC 见 [`../docs/ARCHITECTURE.md`](../docs/ARCHITECTURE.md#43-supervisor-ipcp1)；
-无 root 时用 `netlab/scripts/mock_supervisor.py` 产生合成快照。
+CRUD 会先写内存 + `data/lab_state.json`（revision+1），再调 supervisor
+`apply`；apply 失败会回滚并返回 503。supervisor 离线时只持久化。
+
+监督进程 IPC 见 [`../docs/ARCHITECTURE.md`](../docs/ARCHITECTURE.md#43-supervisor-ipcp1p2)；
+无 root 时用 `netlab/scripts/mock_supervisor.py` 产生合成快照（支持 apply）。
 
 完整 API 与数据模型见 [`../docs/ARCHITECTURE.md`](../docs/ARCHITECTURE.md)。
 
 ## 测试
 
-- 模型校验、命令构造（mock subprocess）、`tc -s` 解析、WS 序列化；
+- 模型/跨对象校验、CRUD/持久化/回滚、supervisor 命令构造、`tc -s` 解析、
+  DSCP→ip_tos、WS 序列化；
+- `tests/conftest.py` 把 socket/state 指到临时目录，测试不会连接真实 lab；
 - 不在单元测试里启动真实 Mininet；真实拓扑测试放 `tests/` 并标记 `require_root`。
