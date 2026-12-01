@@ -9,18 +9,28 @@
 
 ## 当前状态
 
-**P0（环境已验证，骨架进行中）**：目录、文档、参考项目已完成；
-`backend/.venv` 已用 **Python 3.12.16** 创建，并装好本地 Mininet（mimi-net）
-与 IPMininet v1.3.1；**FRR 10.5.1（apt）已安装**，官方 SRv6 示例和
-`netlab/scripts/verify_p1.py` 均已跑通（OSPFv3 + 2-SID SRv6 + HTB class）。
+**P1（垂直切片，2026-11-26 已验证）**：4 路由器 + 2 主机的 lab 已跑通。
 
-Ubuntu 26.04 的 FRR AppArmor profile 会拦截 IPMininet 写到 `/tmp` 的
-daemon 配置；实验 VM 内需按
-[`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md#31-系统包与-frr) 处理
-（`PATH`、`frr`/`frrvty` 组、`aa-complain ospfd ospf6d`）。
+- `netlab/topologies/lab_basic.json` 是拓扑/QoS/SRv6 的唯一元数据；
+  `lab_basic.py` 翻译成 IPMininet（OSPFv3 + 2-SID SRv6 + HTB voice）。
+- `netlab/scripts/run_topology.py` 是 root supervisor：启动 IPNet、配 HTB/SRv6、
+  等 OSPFv3 收敛、启动 iperf3 演示流量、1 Hz 采集，经
+  `data/supervisor.sock` 提供 JSON Lines 控制接口。
+- `backend/` 是 FastAPI 服务：`/api/v1/topology`、experiments start/stop、
+  telemetry snapshot、events、`/ws/telemetry`；supervisor 离线时降级为 503。
+- `frontend/` 是 Vue 3 + Vite + TS + Pinia + ECharts：拓扑、链路利用率、
+  SRv6 desired/observed SID、voice 曲线、事件列表。
+- 真实 VM 验证：h1→h2 经 `fd00:2::100 → fd00:4::100`，voice class
+  ~8.5 Mbps / h1-r1 ~85% 利用率；`stop` 后无 namespace/FRR/iperf3 残留。
+- 无 root 开发前端可用 `netlab/scripts/mock_supervisor.py` 产生合成快照。
 
-尚未包含可运行的 FastAPI 服务、前端页面或实验 supervisor；下一步按
-[`docs/ROADMAP.md`](docs/ROADMAP.md) 的 P1 做垂直切片。
+P0 环境（Python 3.12.16、Mininet 2.3.1b4、IPMininet v1.3.1、FRR 10.5.1）
+保持不变；Ubuntu 26.04 的 AppArmor 处理见
+[`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md#31-系统包与-frr)。
+
+启动顺序见 [`docs/DEVELOPMENT.md §4.4`](docs/DEVELOPMENT.md#44-p1-端到端启动顺序)。
+下一步按 [`docs/ROADMAP.md`](docs/ROADMAP.md) 的 P2 做 class/policy CRUD 与
+拓扑 overlay。
 
 ## 目标与非目标
 
@@ -154,7 +164,7 @@ mini-visual/
 └── tests/                    # 跨层集成测试
 ```
 
-## 快速开始（P1 完成后可用）
+## 快速开始（P1 已在 VM 内验证）
 
 ```bash
 # 0) 环境自检（只读，不改系统）
@@ -163,22 +173,27 @@ mini-visual/
 # 1) 拉取只读参考项目（可选，不影响运行）
 ./scripts/fetch-references.sh
 
-# 2) 后端（VM 内，终端 A）
+# 2) 后端（VM 内，终端 A；--inexact 保留 venv 里的 mininet/ipmininet）
 cd backend
-uv sync
-uv run uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+uv sync --inexact
+.venv/bin/python -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 
-# 3) 前端（终端 B；可在宿主机）
+# 3) 前端（终端 B）
 cd frontend
 npm install
 npm run dev          # http://127.0.0.1:5173，Vite 代理 /api 和 /ws 到 :8000
 
-# 4) Mininet（VM 内，root；在项目根目录）
-sudo backend/.venv/bin/python netlab/scripts/run_topology.py \
-  --topology netlab/topologies/lab_basic.py
+# 4) Mininet supervisor（VM 内，root；在项目根目录，终端 C）
+sudo env PATH=/usr/lib/frr:$PATH \
+  backend/.venv/bin/python netlab/scripts/run_topology.py
+
+# 5) 停止并清理
+backend/.venv/bin/python netlab/scripts/stop_topology.py
 ```
 
-完整环境步骤、版本约束和常见坑见 [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md)。
+Ubuntu 26.04 需先把 `ospfd`/`ospf6d` 设为 AppArmor complain（结束后恢复）。
+完整环境步骤、版本约束和常见坑见 [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md)，
+无 root 时用 `netlab/scripts/mock_supervisor.py` 开发前端。
 
 ## 设计原则
 

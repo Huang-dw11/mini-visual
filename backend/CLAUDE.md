@@ -37,7 +37,8 @@ ws/          WebSocket hub
 - Mininet 源码 `/home/hdw/mininet`（2.3.1b4）；venv 里从
   `../references/mininet` 或 `/home/hdw/mininet` 安装，不要迁移源码。
 - IPMininet v1.3.1 从 `../references/ipmininet` 安装（`--no-deps`）。
-- FRR 当前未安装；apt 候选 10.5.1。`seg6_enabled=0`；只在 VM 内开启。
+- FRR 10.5.1 已安装（apt），daemon 在 `/usr/lib/frr`，启动 supervisor 时
+  需 `PATH=/usr/lib/frr:$PATH`。`seg6_enabled=0`；只在 VM 内节点 netns 开启。
 - 先跑 `../scripts/check-env.sh`。
 
 ## 常用命令
@@ -49,9 +50,10 @@ source .venv/bin/activate
 uv pip install -e ../references/mininet
 uv pip install --no-deps ../references/ipmininet
 uv pip install "mako>=1.1,<1.5" setuptools
-uv run uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
-uv run pytest
-uv run ruff check .
+uv sync --inexact
+.venv/bin/python -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+.venv/bin/python -m pytest
+.venv/bin/ruff check app tests ../netlab
 ```
 
 ## 规则
